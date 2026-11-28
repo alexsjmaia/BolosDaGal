@@ -202,7 +202,7 @@ if ($clienteIdSelecionado > 0) {
                             <div class="grid">
                                 <div>
                                     <label for="nome">Nome</label>
-                                    <input type="text" id="nome" name="nome" value="<?= htmlspecialchars((string) $cliente['nome'], ENT_QUOTES, 'UTF-8') ?>" required>
+                                    <input type="text" id="nome" name="nome" style="text-transform: uppercase;" oninput="this.value = this.value.toLocaleUpperCase('pt-BR')" value="<?= htmlspecialchars((string) $cliente['nome'], ENT_QUOTES, 'UTF-8') ?>" required>
                                 </div>
                                 <div>
                                     <label for="whatsapp">WhatsApp</label>

@@ -12,7 +12,7 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 require __DIR__ . '/db.php';
 
 $whatsapp = trim($_POST['whatsapp'] ?? '');
-$nome = trim($_POST['nome'] ?? '');
+$nome = function_exists('mb_strtoupper') ? mb_strtoupper(trim($_POST['nome'] ?? ''), 'UTF-8') : strtoupper(trim($_POST['nome'] ?? ''));
 $whatsappNumerico = preg_replace('/\D+/', '', $whatsapp);
 
 $_SESSION['cliente_dados'] = [
@@ -20,13 +20,13 @@ $_SESSION['cliente_dados'] = [
     'nome' => $nome,
 ];
 
-if ($whatsapp === '' || $nome === '') {
-    $_SESSION['cliente_erro'] = 'Preencha o WhatsApp e o nome do cliente.';
+if ($nome === '') {
+    $_SESSION['cliente_erro'] = 'Preencha o nome do cliente.';
     header('Location: cadastrar-cliente.php');
     exit;
 }
 
-if (strlen($whatsappNumerico) !== 11 || substr($whatsappNumerico, 2, 1) !== '9') {
+if ($whatsapp !== '' && (strlen($whatsappNumerico) !== 11 || substr($whatsappNumerico, 2, 1) !== '9')) {
     $_SESSION['cliente_erro'] = 'Informe um WhatsApp valido com 11 numeros, incluindo DDD, e com o nono digito igual a 9.';
     header('Location: cadastrar-cliente.php');
     exit;
@@ -49,7 +49,7 @@ try {
     );
 
     $stmt->execute([
-        'whatsapp' => $whatsappNumerico,
+        'whatsapp' => $whatsappNumerico !== '' ? $whatsappNumerico : null,
         'nome' => $nome,
         'saldo_cashback' => number_format(0, 2, '.', ''),
     ]);

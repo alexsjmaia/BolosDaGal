@@ -30,26 +30,52 @@ if ($clienteId > 0) {
     } else {
         $stmt = $pdo->prepare(
             'SELECT
-                cliente_nome,
-                cliente_whatsapp,
-                sabor_bolo,
-                quantidade,
-                data_compra
-             FROM vendas_clientes
-             WHERE cliente_whatsapp = :cliente_whatsapp
-             ORDER BY data_compra DESC, id DESC'
+                vc.cliente_nome,
+                vc.cliente_whatsapp,
+                vc.sabor_bolo,
+                vc.quantidade,
+                vc.data_compra,
+                COALESCE(i.preco_custo, 0) AS preco_custo_unitario,
+                COALESCE(v.preco_unitario, i.preco_venda, 0) AS preco_venda_unitario
+             FROM vendas_clientes vc
+             LEFT JOIN itens i
+                ON i.id = vc.item_id
+             LEFT JOIN vendas v
+                ON v.comanda_codigo = vc.comanda_codigo
+               AND v.item_id = vc.item_id
+             WHERE vc.cliente_id = :cliente_id
+                OR (
+                    vc.cliente_id IS NULL
+                    AND :cliente_whatsapp IS NOT NULL
+                    AND vc.cliente_whatsapp = :cliente_whatsapp_historico
+                )
+             ORDER BY vc.data_compra DESC, vc.id DESC'
         );
-        $stmt->execute(['cliente_whatsapp' => $clienteSelecionado['whatsapp']]);
+        $stmt->execute([
+            'cliente_id' => $clienteId,
+            'cliente_whatsapp' => $clienteSelecionado['whatsapp'],
+            'cliente_whatsapp_historico' => $clienteSelecionado['whatsapp'],
+        ]);
         $registros = $stmt->fetchAll();
     }
 }
 
 $totais = [
     'quantidade' => 0.0,
+    'custo' => 0.0,
+    'venda' => 0.0,
+    'lucro_bruto' => 0.0,
 ];
 
 foreach ($registros as $registro) {
-    $totais['quantidade'] += (float) $registro['quantidade'];
+    $quantidade = (float) $registro['quantidade'];
+    $custoTotal = $quantidade * (float) ($registro['preco_custo_unitario'] ?? 0);
+    $vendaTotal = $quantidade * (float) ($registro['preco_venda_unitario'] ?? 0);
+
+    $totais['quantidade'] += $quantidade;
+    $totais['custo'] += $custoTotal;
+    $totais['venda'] += $vendaTotal;
+    $totais['lucro_bruto'] += ($vendaTotal - $custoTotal);
 }
 ?>
 <!DOCTYPE html>
@@ -298,6 +324,18 @@ foreach ($registros as $registro) {
                                 <td colspan="3">Totais gerais</td>
                                 <td><?= htmlspecialchars(number_format($totais['quantidade'], 2, ',', '.'), ENT_QUOTES, 'UTF-8') ?></td>
                                 <td></td>
+                            </tr>
+                            <tr>
+                                <td colspan="4">Total de custo de produtos</td>
+                                <td class="money">R$ <?= htmlspecialchars(number_format($totais['custo'], 2, ',', '.'), ENT_QUOTES, 'UTF-8') ?></td>
+                            </tr>
+                            <tr>
+                                <td colspan="4">Total de venda</td>
+                                <td class="money">R$ <?= htmlspecialchars(number_format($totais['venda'], 2, ',', '.'), ENT_QUOTES, 'UTF-8') ?></td>
+                            </tr>
+                            <tr>
+                                <td colspan="4">Lucro bruto</td>
+                                <td class="money">R$ <?= htmlspecialchars(number_format($totais['lucro_bruto'], 2, ',', '.'), ENT_QUOTES, 'UTF-8') ?></td>
                             </tr>
                         </tfoot>
                     </table>

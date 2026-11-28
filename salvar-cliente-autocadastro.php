@@ -10,7 +10,7 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 }
 
 $whatsappEntrada = trim($_POST['whatsapp'] ?? '');
-$nome = trim($_POST['nome'] ?? '');
+$nome = function_exists('mb_strtoupper') ? mb_strtoupper(trim($_POST['nome'] ?? ''), 'UTF-8') : strtoupper(trim($_POST['nome'] ?? ''));
 $senha = (string) ($_POST['senha'] ?? '');
 $senhaConfirmacao = (string) ($_POST['senha_confirmacao'] ?? '');
 $whatsapp = preg_replace('/\D+/', '', $whatsappEntrada) ?? '';

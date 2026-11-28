@@ -180,12 +180,12 @@ $codigoSugerido = $dados['codigo_produto'] ?? (string) $proximoCodigoDisponivel;
             <div class="grid">
                 <div>
                     <label for="codigo_produto">Codigo do produto</label>
-                    <input type="text" id="codigo_produto" name="codigo_produto" value="<?= htmlspecialchars($codigoSugerido, ENT_QUOTES, 'UTF-8') ?>" required>
+                    <input type="text" id="codigo_produto" name="codigo_produto" style="text-transform: uppercase;" oninput="this.value = this.value.toLocaleUpperCase('pt-BR')" value="<?= htmlspecialchars($codigoSugerido, ENT_QUOTES, 'UTF-8') ?>" required>
                 </div>
 
                 <div>
                     <label for="nome_produto">Nome do produto</label>
-                    <input type="text" id="nome_produto" name="nome_produto" value="<?= htmlspecialchars($dados['nome_produto'] ?? '', ENT_QUOTES, 'UTF-8') ?>" required>
+                    <input type="text" id="nome_produto" name="nome_produto" style="text-transform: uppercase;" oninput="this.value = this.value.toLocaleUpperCase('pt-BR')" value="<?= htmlspecialchars($dados['nome_produto'] ?? '', ENT_QUOTES, 'UTF-8') ?>" required>
                 </div>
 
                 <div>
@@ -203,17 +203,17 @@ $codigoSugerido = $dados['codigo_produto'] ?? (string) $proximoCodigoDisponivel;
 
                 <div>
                     <label for="ncm">NCM</label>
-                    <input type="text" id="ncm" name="ncm" value="<?= htmlspecialchars($dados['ncm'] ?? '', ENT_QUOTES, 'UTF-8') ?>" required>
+                    <input type="text" id="ncm" name="ncm" style="text-transform: uppercase;" oninput="this.value = this.value.toLocaleUpperCase('pt-BR')" value="<?= htmlspecialchars($dados['ncm'] ?? '', ENT_QUOTES, 'UTF-8') ?>" required>
                 </div>
 
                 <div>
                     <label for="preco_custo">Preco de custo</label>
-                    <input type="number" id="preco_custo" name="preco_custo" step="0.01" min="0" value="<?= htmlspecialchars($dados['preco_custo'] ?? '', ENT_QUOTES, 'UTF-8') ?>" required>
+                    <input class="money-input" type="text" id="preco_custo" name="preco_custo" inputmode="numeric" autocomplete="off" value="<?= htmlspecialchars($dados['preco_custo'] ?? '', ENT_QUOTES, 'UTF-8') ?>" required>
                 </div>
 
                 <div>
                     <label for="preco_venda">Preco de venda</label>
-                    <input type="number" id="preco_venda" name="preco_venda" step="0.01" min="0" value="<?= htmlspecialchars($dados['preco_venda'] ?? '', ENT_QUOTES, 'UTF-8') ?>" required>
+                    <input class="money-input" type="text" id="preco_venda" name="preco_venda" inputmode="numeric" autocomplete="off" value="<?= htmlspecialchars($dados['preco_venda'] ?? '', ENT_QUOTES, 'UTF-8') ?>" required>
                 </div>
 
                 <?php if ($podeCarregarFoto): ?>
@@ -243,6 +243,29 @@ $codigoSugerido = $dados['codigo_produto'] ?? (string) $proximoCodigoDisponivel;
             </div>
         </form>
     </main>
+    <script>
+        function formatarPreco(input) {
+            const digitos = input.value.replace(/\D/g, '');
+
+            if (digitos === '') {
+                input.value = '';
+                return;
+            }
+
+            const centavos = Number.parseInt(digitos, 10);
+            input.value = (centavos / 100).toFixed(2).replace('.', ',');
+        }
+
+        document.querySelectorAll('.money-input').forEach(function (input) {
+            input.addEventListener('input', function () {
+                formatarPreco(input);
+            });
+
+            if (input.value !== '') {
+                formatarPreco(input);
+            }
+        });
+    </script>
 </body>
 <?php renderIdleLogoutScript(); ?>
 </html>

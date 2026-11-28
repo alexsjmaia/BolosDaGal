@@ -63,7 +63,7 @@ CREATE TABLE IF NOT EXISTS despesas (
 CREATE TABLE IF NOT EXISTS clientes (
     id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     nome VARCHAR(150) NOT NULL,
-    whatsapp VARCHAR(20) NOT NULL,
+    whatsapp VARCHAR(20) DEFAULT NULL,
     senha_hash VARCHAR(255) DEFAULT NULL,
     saldo_cashback DECIMAL(10,2) NOT NULL DEFAULT 0.00,
     bonus_expira_em DATETIME DEFAULT NULL,
@@ -77,15 +77,17 @@ CREATE TABLE IF NOT EXISTS clientes (
 CREATE TABLE IF NOT EXISTS vendas_clientes (
     id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     comanda_codigo VARCHAR(40) NOT NULL,
+    cliente_id INT UNSIGNED DEFAULT NULL,
     item_id INT UNSIGNED DEFAULT NULL,
     cliente_nome VARCHAR(150) NOT NULL,
-    cliente_whatsapp VARCHAR(20) NOT NULL,
+    cliente_whatsapp VARCHAR(20) DEFAULT NULL,
     sabor_bolo VARCHAR(150) NOT NULL,
     quantidade DECIMAL(10,2) NOT NULL,
     data_compra DATETIME NOT NULL,
     cashback_acumulado DECIMAL(10,2) NOT NULL DEFAULT 0.00,
     criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     INDEX idx_vendas_clientes_comanda (comanda_codigo),
+    INDEX idx_vendas_clientes_cliente (cliente_id),
     INDEX idx_vendas_clientes_whatsapp (cliente_whatsapp),
     INDEX idx_vendas_clientes_data_compra (data_compra)
 );
@@ -100,6 +102,28 @@ CREATE TABLE IF NOT EXISTS campanhas_bolos_gratis (
     id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
     quantidade_para_ganhar INT UNSIGNED NOT NULL,
     criado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS campanha_bolos_gratis_brindes_entregues (
+    id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    campanha_id INT UNSIGNED NOT NULL,
+    cliente_id INT UNSIGNED NOT NULL,
+    entregue_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_brindes_entregues_cliente (campanha_id, cliente_id),
+    CONSTRAINT fk_brindes_entregues_campanha
+        FOREIGN KEY (campanha_id) REFERENCES campanhas_bolos_gratis(id)
+        ON UPDATE CASCADE ON DELETE CASCADE,
+    CONSTRAINT fk_brindes_entregues_cliente
+        FOREIGN KEY (cliente_id) REFERENCES clientes(id)
+        ON UPDATE CASCADE ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS campanha_bolos_gratis_migracoes (
+    campanha_id INT UNSIGNED NOT NULL PRIMARY KEY,
+    migrado_em TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_migracoes_campanha
+        FOREIGN KEY (campanha_id) REFERENCES campanhas_bolos_gratis(id)
+        ON UPDATE CASCADE ON DELETE CASCADE
 );
 
 CREATE TABLE IF NOT EXISTS pedidos_clientes (

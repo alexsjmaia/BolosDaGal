@@ -250,7 +250,7 @@ if ($codigoSelecionado !== '') {
 
                                 <div>
                                     <label for="nome_produto">Nome do produto</label>
-                                    <input type="text" id="nome_produto" name="nome_produto" value="<?= htmlspecialchars($item['nome_produto'], ENT_QUOTES, 'UTF-8') ?>" required>
+                                    <input type="text" id="nome_produto" name="nome_produto" style="text-transform: uppercase;" oninput="this.value = this.value.toLocaleUpperCase('pt-BR')" value="<?= htmlspecialchars($item['nome_produto'], ENT_QUOTES, 'UTF-8') ?>" required>
                                 </div>
 
                                 <div>
@@ -273,7 +273,7 @@ if ($codigoSelecionado !== '') {
 
                                 <div>
                                     <label for="ncm">NCM</label>
-                                    <input type="text" id="ncm" name="ncm" value="<?= htmlspecialchars($item['ncm'], ENT_QUOTES, 'UTF-8') ?>" required>
+                                    <input type="text" id="ncm" name="ncm" style="text-transform: uppercase;" oninput="this.value = this.value.toLocaleUpperCase('pt-BR')" value="<?= htmlspecialchars($item['ncm'], ENT_QUOTES, 'UTF-8') ?>" required>
                                 </div>
 
                                 <div>

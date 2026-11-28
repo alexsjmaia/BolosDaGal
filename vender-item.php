@@ -5,7 +5,8 @@ require __DIR__ . '/db.php';
 $erro = $_SESSION['venda_erro'] ?? '';
 $sucesso = $_SESSION['venda_sucesso'] ?? '';
 $clienteSelecionadoId = (int) ($_SESSION['venda_cliente_id'] ?? 0);
-unset($_SESSION['venda_erro'], $_SESSION['venda_sucesso']);
+$vendaFormulario = $_SESSION['venda_formulario'] ?? [];
+unset($_SESSION['venda_erro'], $_SESSION['venda_sucesso'], $_SESSION['venda_formulario']);
 
 $stmt = $pdo->query(
     'SELECT id, codigo_produto, nome_produto, preco_venda
@@ -23,7 +24,10 @@ $clientes = $stmtClientes->fetchAll();
 
 $carrinho = $_SESSION['carrinho_venda'] ?? [];
 $totalGeral = 0.0;
-$dataVendaPadrao = date('Y-m-d');
+$dataVendaPadrao = (string) ($vendaFormulario['data_venda'] ?? date('Y-m-d'));
+$formaPagamentoSelecionada = (string) ($vendaFormulario['forma_pagamento'] ?? '');
+$valorRecebidoPreenchido = (string) ($vendaFormulario['valor_recebido'] ?? '');
+$observacaoPreenchida = (string) ($vendaFormulario['observacao'] ?? '');
 
 foreach ($carrinho as $itemCarrinho) {
     $totalGeral += (float) $itemCarrinho['valor_total'];
@@ -229,6 +233,16 @@ foreach ($carrinho as $itemCarrinho) {
             font-size: 0.95rem;
         }
 
+        .search-field {
+            margin-bottom: 10px;
+        }
+
+        .search-hint {
+            margin-top: 6px;
+            color: var(--muted);
+            font-size: 0.9rem;
+        }
+
         .payment-extra {
             display: none;
         }
@@ -264,6 +278,13 @@ foreach ($carrinho as $itemCarrinho) {
                         <div class="grid">
                             <div>
                                 <label for="item_id">Item</label>
+                                <input
+                                    class="search-field"
+                                    type="text"
+                                    id="item_search"
+                                    placeholder="Pesquise o bolo pelo nome"
+                                    autocomplete="off"
+                                >
                                 <select id="item_id" name="item_id" required>
                                     <option value="">Selecione um item</option>
                                     <?php foreach ($itens as $item): ?>
@@ -272,6 +293,7 @@ foreach ($carrinho as $itemCarrinho) {
                                         </option>
                                     <?php endforeach; ?>
                                 </select>
+                                <div class="search-hint">Digite para filtrar os bolos sugeridos.</div>
                             </div>
 
                             <div>
@@ -329,6 +351,13 @@ foreach ($carrinho as $itemCarrinho) {
                             <div class="grid" style="margin-top: 20px;">
                                 <div>
                                     <label for="cliente_id">Cliente</label>
+                                    <input
+                                        class="search-field"
+                                        type="text"
+                                        id="cliente_search"
+                                        placeholder="Pesquise o cliente pelo nome"
+                                        autocomplete="off"
+                                    >
                                     <select id="cliente_id" name="cliente_id" required>
                                         <option value="">Selecione um cliente</option>
                                         <?php foreach ($clientes as $cliente): ?>
@@ -337,16 +366,17 @@ foreach ($carrinho as $itemCarrinho) {
                                             </option>
                                         <?php endforeach; ?>
                                     </select>
+                                    <div class="search-hint">Digite para filtrar os clientes sugeridos.</div>
                                 </div>
 
                                 <div>
                                     <label for="forma_pagamento">Forma de pagamento</label>
                                     <select id="forma_pagamento" name="forma_pagamento" required>
                                         <option value="">Selecione a forma de pagamento</option>
-                                        <option value="Dinheiro">Dinheiro</option>
-                                        <option value="Pix">Pix</option>
-                                        <option value="Cartao de credito">Cartao de credito</option>
-                                        <option value="Cartao de debito">Cartao de debito</option>
+                                        <option value="Dinheiro" <?= $formaPagamentoSelecionada === 'Dinheiro' ? 'selected' : '' ?>>Dinheiro</option>
+                                        <option value="Pix" <?= $formaPagamentoSelecionada === 'Pix' ? 'selected' : '' ?>>Pix</option>
+                                        <option value="Cartao de credito" <?= $formaPagamentoSelecionada === 'Cartao de credito' ? 'selected' : '' ?>>Cartao de credito</option>
+                                        <option value="Cartao de debito" <?= $formaPagamentoSelecionada === 'Cartao de debito' ? 'selected' : '' ?>>Cartao de debito</option>
                                     </select>
                                 </div>
 
@@ -357,7 +387,7 @@ foreach ($carrinho as $itemCarrinho) {
 
                                 <div id="dinheiro_fields" class="payment-extra">
                                     <label for="valor_recebido">Valor recebido</label>
-                                    <input type="text" id="valor_recebido" name="valor_recebido" placeholder="Ex.: 150,00">
+                                    <input type="text" id="valor_recebido" name="valor_recebido" value="<?= htmlspecialchars($valorRecebidoPreenchido, ENT_QUOTES, 'UTF-8') ?>" placeholder="Ex.: 150,00">
                                 </div>
 
                                 <div id="troco_box" class="troco-box payment-extra">
@@ -366,7 +396,7 @@ foreach ($carrinho as $itemCarrinho) {
 
                                 <div>
                                     <label for="observacao">Observacao da comanda</label>
-                                    <textarea id="observacao" name="observacao" placeholder="Campo opcional"></textarea>
+                                    <textarea id="observacao" name="observacao" placeholder="Campo opcional"><?= htmlspecialchars($observacaoPreenchida, ENT_QUOTES, 'UTF-8') ?></textarea>
                                 </div>
                             </div>
 
@@ -389,6 +419,93 @@ foreach ($carrinho as $itemCarrinho) {
     </main>
 
     <script>
+        function normalizeSearchValue(value) {
+            return String(value || '')
+                .toLowerCase()
+                .normalize('NFD')
+                .replace(/[\u0300-\u036f]/g, '')
+                .trim();
+        }
+
+        function initSearchableSelect(searchId, selectId) {
+            const searchInput = document.getElementById(searchId);
+            const select = document.getElementById(selectId);
+
+            if (!searchInput || !select) {
+                return;
+            }
+
+            const placeholderOption = {
+                value: '',
+                text: select.options.length > 0 ? select.options[0].text : 'Selecione'
+            };
+            const originalOptions = Array.from(select.options)
+                .slice(1)
+                .map(function (option) {
+                    return {
+                        value: option.value,
+                        text: option.text,
+                        selected: option.selected
+                    };
+                });
+
+            function rebuildOptions(filterText) {
+                const normalizedFilter = normalizeSearchValue(filterText);
+                const currentValue = select.value;
+                const filteredOptions = originalOptions.filter(function (option) {
+                    if (normalizedFilter === '') {
+                        return true;
+                    }
+
+                    return normalizeSearchValue(option.text).includes(normalizedFilter);
+                });
+
+                select.innerHTML = '';
+
+                const placeholder = document.createElement('option');
+                placeholder.value = placeholderOption.value;
+                placeholder.textContent = placeholderOption.text;
+                select.appendChild(placeholder);
+
+                filteredOptions.forEach(function (option) {
+                    const optionElement = document.createElement('option');
+                    optionElement.value = option.value;
+                    optionElement.textContent = option.text;
+
+                    if (option.value === currentValue) {
+                        optionElement.selected = true;
+                    }
+
+                    select.appendChild(optionElement);
+                });
+
+                if (currentValue !== '' && !filteredOptions.some(function (option) { return option.value === currentValue; })) {
+                    select.value = '';
+                }
+            }
+
+            searchInput.addEventListener('input', function () {
+                rebuildOptions(searchInput.value);
+            });
+
+            select.addEventListener('change', function () {
+                if (select.value === '') {
+                    return;
+                }
+
+                const selectedOption = originalOptions.find(function (option) {
+                    return option.value === select.value;
+                });
+
+                if (selectedOption) {
+                    searchInput.value = selectedOption.text;
+                }
+            });
+        }
+
+        initSearchableSelect('item_search', 'item_id');
+        initSearchableSelect('cliente_search', 'cliente_id');
+
         const formaPagamento = document.getElementById('forma_pagamento');
         const valorRecebido = document.getElementById('valor_recebido');
         const dinheiroFields = document.getElementById('dinheiro_fields');

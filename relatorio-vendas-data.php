@@ -1,6 +1,7 @@
 <?php
 require __DIR__ . '/auth.php';
 require __DIR__ . '/db.php';
+require __DIR__ . '/fidelidade.php';
 
 $mensagem = $_SESSION['relatorio_vendas_data_sucesso'] ?? '';
 $erroSessao = $_SESSION['relatorio_vendas_data_erro'] ?? '';
@@ -8,68 +9,7 @@ unset($_SESSION['relatorio_vendas_data_sucesso'], $_SESSION['relatorio_vendas_da
 
 function recalcFidelidadeCliente(PDO $pdo, int $clienteId): void
 {
-    $stmtCliente = $pdo->prepare('SELECT whatsapp FROM clientes WHERE id = :id LIMIT 1');
-    $stmtCliente->execute(['id' => $clienteId]);
-    $cliente = $stmtCliente->fetch();
-    if (!$cliente) {
-        return;
-    }
-
-    $stmtRegra = $pdo->query(
-        'SELECT quantidade_para_ganhar, criado_em
-         FROM campanhas_bolos_gratis
-         ORDER BY id DESC
-         LIMIT 1'
-    );
-    $regra = $stmtRegra->fetch();
-    $quantidadeParaGanhar = (int) ($regra['quantidade_para_ganhar'] ?? 0);
-    $dataInicioRegra = (string) ($regra['criado_em'] ?? '');
-
-    if ($quantidadeParaGanhar <= 0 || $dataInicioRegra === '') {
-        $stmtReset = $pdo->prepare(
-            'UPDATE clientes
-             SET fidelidade_quantidade_acumulada = 0.00,
-                 bolos_gratis_disponiveis = 0
-             WHERE id = :id'
-        );
-        $stmtReset->execute(['id' => $clienteId]);
-        return;
-    }
-
-    $stmtSoma = $pdo->prepare(
-        'SELECT COALESCE(SUM(quantidade), 0)
-         FROM vendas_clientes vc
-         INNER JOIN itens i
-            ON i.id = vc.item_id
-           AND LOWER(TRIM(COALESCE(i.categoria, \'\'))) = \'bolos\'
-         WHERE vc.cliente_whatsapp = :cliente_whatsapp
-           AND vc.data_compra >= :data_inicio'
-    );
-    $stmtSoma->execute([
-        'cliente_whatsapp' => $cliente['whatsapp'],
-        'data_inicio' => $dataInicioRegra,
-    ]);
-
-    $quantidadeTotal = (float) $stmtSoma->fetchColumn();
-    $brindes = 0;
-    $acumulado = 0.0;
-
-    if ($quantidadeTotal > 0) {
-        $brindes = (int) floor($quantidadeTotal / $quantidadeParaGanhar);
-        $acumulado = $quantidadeTotal - ($brindes * $quantidadeParaGanhar);
-    }
-
-    $stmtUpdate = $pdo->prepare(
-        'UPDATE clientes
-         SET fidelidade_quantidade_acumulada = :acumulado,
-             bolos_gratis_disponiveis = :brindes
-         WHERE id = :id'
-    );
-    $stmtUpdate->execute([
-        'acumulado' => number_format($acumulado, 2, '.', ''),
-        'brindes' => $brindes,
-        'id' => $clienteId,
-    ]);
+    sincronizarFidelidadeCliente($pdo, $clienteId);
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -97,7 +37,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $stmtClientesAfetados = $pdo->prepare(
                 'SELECT DISTINCT c.id
                  FROM vendas_clientes vc
-                 INNER JOIN clientes c ON c.whatsapp = vc.cliente_whatsapp
+                 INNER JOIN clientes c
+                    ON c.id = vc.cliente_id
+                    OR (
+                        vc.cliente_id IS NULL
+                        AND c.whatsapp IS NOT NULL
+                        AND c.whatsapp = vc.cliente_whatsapp
+                    )
                  WHERE vc.comanda_codigo = :comanda'
             );
             $stmtClientesAfetados->execute(['comanda' => $comandaCodigo]);
@@ -156,18 +102,20 @@ if ($dataVenda !== '') {
     } else {
         $stmt = $pdo->prepare(
             'SELECT
-                comanda_codigo,
-                codigo_produto,
-                descricao_produto,
-                quantidade,
-                preco_unitario,
-                valor_total,
-                forma_pagamento,
-                data_hora_venda,
-                usuario_login
-             FROM vendas
-             WHERE DATE(data_hora_venda) = :data_venda
-             ORDER BY data_hora_venda ASC, id ASC'
+                v.comanda_codigo,
+                SUM(v.quantidade) AS quantidade,
+                SUM(v.valor_total) AS valor_total,
+                MAX(v.forma_pagamento) AS forma_pagamento,
+                MIN(v.data_hora_venda) AS data_hora_venda,
+                COALESCE((
+                    SELECT MAX(vc.cliente_nome)
+                    FROM vendas_clientes vc
+                    WHERE vc.comanda_codigo = v.comanda_codigo
+                ), \'\') AS cliente_nome
+             FROM vendas v
+             WHERE DATE(v.data_hora_venda) = :data_venda
+             GROUP BY v.comanda_codigo
+             ORDER BY MIN(v.data_hora_venda) ASC, v.comanda_codigo ASC'
         );
         $stmt->execute(['data_venda' => $dataVenda]);
         $registros = $stmt->fetchAll();
@@ -307,6 +255,18 @@ if ($dataVenda !== '') {
             cursor: pointer;
         }
 
+        .reprint-link {
+            display: inline-block;
+            padding: 8px 10px;
+            border-radius: 8px;
+            background: #7d635c;
+            color: #fff;
+            text-decoration: none;
+            font-size: 0.85rem;
+            font-weight: bold;
+            text-align: center;
+        }
+
         .table-wrap {
             overflow-x: auto;
         }
@@ -373,14 +333,12 @@ if ($dataVenda !== '') {
                             <thead>
                                 <tr>
                                     <th>Comanda</th>
-                                    <th>Codigo</th>
-                                    <th>Descricao</th>
+                                    <th>Cliente</th>
                                     <th>Quantidade</th>
-                                    <th>Preco unitario</th>
                                     <th>Valor total</th>
                                     <th>Pagamento</th>
                                     <th>Hora</th>
-                                    <th>Usuario</th>
+                                    <th>Reimpressao</th>
                                     <th>Cancelar</th>
                                 </tr>
                             </thead>
@@ -388,14 +346,21 @@ if ($dataVenda !== '') {
                                 <?php foreach ($registros as $item): ?>
                                     <tr>
                                         <td><?= htmlspecialchars((string) $item['comanda_codigo'], ENT_QUOTES, 'UTF-8') ?></td>
-                                        <td><?= htmlspecialchars((string) $item['codigo_produto'], ENT_QUOTES, 'UTF-8') ?></td>
-                                        <td><?= htmlspecialchars((string) $item['descricao_produto'], ENT_QUOTES, 'UTF-8') ?></td>
+                                        <td><?= htmlspecialchars((string) ($item['cliente_nome'] ?? ''), ENT_QUOTES, 'UTF-8') ?></td>
                                         <td><?= htmlspecialchars(number_format((float) $item['quantidade'], 2, ',', '.'), ENT_QUOTES, 'UTF-8') ?></td>
-                                        <td>R$ <?= htmlspecialchars(number_format((float) $item['preco_unitario'], 2, ',', '.'), ENT_QUOTES, 'UTF-8') ?></td>
                                         <td>R$ <?= htmlspecialchars(number_format((float) $item['valor_total'], 2, ',', '.'), ENT_QUOTES, 'UTF-8') ?></td>
                                         <td><?= htmlspecialchars((string) $item['forma_pagamento'], ENT_QUOTES, 'UTF-8') ?></td>
                                         <td><?= htmlspecialchars(date('H:i:s', strtotime((string) $item['data_hora_venda'])), ENT_QUOTES, 'UTF-8') ?></td>
-                                        <td><?= htmlspecialchars((string) ($item['usuario_login'] ?? ''), ENT_QUOTES, 'UTF-8') ?></td>
+                                        <td>
+                                            <a
+                                                class="reprint-link"
+                                                href="comprovante-venda.php?comanda=<?= urlencode((string) $item['comanda_codigo']) ?>&reimpressao=1&t=<?= urlencode((string) time()) ?>"
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                            >
+                                                Reimpressao
+                                            </a>
+                                        </td>
                                         <td>
                                             <form class="cancel-form" method="post" onsubmit="return confirmarCancelamento(this);">
                                                 <input type="hidden" name="acao" value="cancelar_venda">
@@ -410,9 +375,8 @@ if ($dataVenda !== '') {
                             </tbody>
                             <tfoot>
                                 <tr>
-                                    <td colspan="3">Totais do dia</td>
+                                    <td colspan="2">Totais do dia</td>
                                     <td><?= htmlspecialchars(number_format($totais['quantidade'], 2, ',', '.'), ENT_QUOTES, 'UTF-8') ?></td>
-                                    <td></td>
                                     <td>R$ <?= htmlspecialchars(number_format($totais['valor_total'], 2, ',', '.'), ENT_QUOTES, 'UTF-8') ?></td>
                                     <td colspan="4"></td>
                                 </tr>

@@ -9,10 +9,10 @@ require __DIR__ . '/db.php';
 
 const ITEM_UPLOAD_DIR = __DIR__ . '/uploads/produtos';
 
-$codigoProduto = trim($_POST['codigo_produto'] ?? '');
-$nomeProduto = trim($_POST['nome_produto'] ?? '');
-$categoria = trim($_POST['categoria'] ?? '');
-$ncm = trim($_POST['ncm'] ?? '');
+$codigoProduto = function_exists('mb_strtoupper') ? mb_strtoupper(trim($_POST['codigo_produto'] ?? ''), 'UTF-8') : strtoupper(trim($_POST['codigo_produto'] ?? ''));
+$nomeProduto = function_exists('mb_strtoupper') ? mb_strtoupper(trim($_POST['nome_produto'] ?? ''), 'UTF-8') : strtoupper(trim($_POST['nome_produto'] ?? ''));
+$categoria = function_exists('mb_strtoupper') ? mb_strtoupper(trim($_POST['categoria'] ?? ''), 'UTF-8') : strtoupper(trim($_POST['categoria'] ?? ''));
+$ncm = function_exists('mb_strtoupper') ? mb_strtoupper(trim($_POST['ncm'] ?? ''), 'UTF-8') : strtoupper(trim($_POST['ncm'] ?? ''));
 $precoCusto = str_replace(',', '.', trim($_POST['preco_custo'] ?? ''));
 $precoVenda = str_replace(',', '.', trim($_POST['preco_venda'] ?? ''));
 $mostrarCatalogo = (($_POST['mostrar_catalogo'] ?? '1') === '0') ? '0' : '1';

@@ -187,6 +187,10 @@
                 <span class="menu-number">16</span>
                 <span class="menu-text">Cadastrar Categorias</span>
             </a>
+            <a class="menu-item" href="alterar-precos-itens.php">
+                <span class="menu-number">17</span>
+                <span class="menu-text">Alterar Precos de Itens</span>
+            </a>
         </section>
 
         <div class="toolbar">

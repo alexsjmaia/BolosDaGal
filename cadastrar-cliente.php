@@ -143,7 +143,7 @@ unset($_SESSION['cliente_erro'], $_SESSION['cliente_sucesso'], $_SESSION['client
 <body>
     <main class="card">
         <h1>Cadastrar Cliente</h1>
-        <p class="lead">Informe o WhatsApp e o nome do cliente para gravar no banco de dados.</p>
+        <p class="lead">Informe o nome do cliente. O WhatsApp e opcional.</p>
 
         <?php if ($erro !== ''): ?>
             <div class="alert error"><?= htmlspecialchars($erro, ENT_QUOTES, 'UTF-8') ?></div>
@@ -156,13 +156,13 @@ unset($_SESSION['cliente_erro'], $_SESSION['cliente_sucesso'], $_SESSION['client
         <form action="salvar-cliente.php" method="post">
             <div class="grid">
                 <div>
-                    <label for="whatsapp">WhatsApp</label>
-                    <input type="text" id="whatsapp" name="whatsapp" value="<?= htmlspecialchars($dados['whatsapp'] ?? '', ENT_QUOTES, 'UTF-8') ?>" required>
+                    <label for="whatsapp">WhatsApp (opcional)</label>
+                    <input type="text" id="whatsapp" name="whatsapp" value="<?= htmlspecialchars($dados['whatsapp'] ?? '', ENT_QUOTES, 'UTF-8') ?>">
                 </div>
 
                 <div>
                     <label for="nome">Nome</label>
-                    <input type="text" id="nome" name="nome" value="<?= htmlspecialchars($dados['nome'] ?? '', ENT_QUOTES, 'UTF-8') ?>" required>
+                    <input type="text" id="nome" name="nome" style="text-transform: uppercase;" oninput="this.value = this.value.toLocaleUpperCase('pt-BR')" value="<?= htmlspecialchars($dados['nome'] ?? '', ENT_QUOTES, 'UTF-8') ?>" required>
                 </div>
             </div>
 

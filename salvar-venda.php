@@ -6,6 +6,7 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 }
 
 require __DIR__ . '/db.php';
+require __DIR__ . '/fidelidade.php';
 
 $carrinho = $_SESSION['carrinho_venda'] ?? [];
 $observacao = trim($_POST['observacao'] ?? '');
@@ -15,6 +16,12 @@ $dataVenda = trim($_POST['data_venda'] ?? '');
 $clienteId = (int) ($_POST['cliente_id'] ?? 0);
 
 $_SESSION['venda_cliente_id'] = $clienteId;
+$_SESSION['venda_formulario'] = [
+    'forma_pagamento' => $formaPagamento,
+    'valor_recebido' => $valorRecebido,
+    'data_venda' => $dataVenda,
+    'observacao' => $observacao,
+];
 
 if (!$carrinho) {
     $_SESSION['venda_erro'] = 'Adicione pelo menos um item ao carrinho antes de finalizar a venda.';
@@ -190,7 +197,7 @@ try {
     }
 
     $stmtCampanhaBolosGratis = $pdo->query(
-        'SELECT quantidade_para_ganhar
+        'SELECT id, quantidade_para_ganhar, criado_em
          FROM campanhas_bolos_gratis
          ORDER BY id DESC
          LIMIT 1'
@@ -287,6 +294,7 @@ try {
     $stmtHistoricoCliente = $pdo->prepare(
         'INSERT INTO vendas_clientes (
             comanda_codigo,
+            cliente_id,
             item_id,
             cliente_nome,
             cliente_whatsapp,
@@ -296,6 +304,7 @@ try {
             cashback_acumulado
         ) VALUES (
             :comanda_codigo,
+            :cliente_id,
             :item_id,
             :cliente_nome,
             :cliente_whatsapp,
@@ -309,6 +318,7 @@ try {
     foreach ($carrinho as $itemCarrinho) {
         $stmtHistoricoCliente->execute([
             'comanda_codigo' => $comandaCodigo,
+            'cliente_id' => $clienteId,
             'item_id' => (int) $itemCarrinho['item_id'],
             'cliente_nome' => $cliente['nome'],
             'cliente_whatsapp' => $cliente['whatsapp'],
@@ -319,36 +329,69 @@ try {
         ]);
     }
 
-    $bolosGratisFinal = 0;
-    $fidelidadeQuantidadeFinal = 0.0;
-    $quantidadeBolosPeriodo = 0.0;
+    $bolosGratisFinal = $bolosGratisAnterior;
+    $fidelidadeQuantidadeFinal = $fidelidadeQuantidadeAnterior;
+    $novosBolosGratis = 0;
 
     if ($quantidadeParaGanhar > 0) {
-        $stmtQuantidadeBolosPeriodo = $pdo->prepare(
-            "SELECT COALESCE(SUM(vc.quantidade), 0)
+        /*
+         * O saldo de bolos acumulados e o numero de brindes sao derivados do
+         * historico da campanha. Dessa forma, um brinde so e liberado quando
+         * uma nova dezena (ou outro valor configurado) e efetivamente atingida.
+         */
+        $stmtQuantidadeCompradaAntes = $pdo->prepare(
+            'SELECT COALESCE(SUM(vc.quantidade), 0)
              FROM vendas_clientes vc
              INNER JOIN itens i
                 ON i.id = vc.item_id
-               AND LOWER(TRIM(COALESCE(i.categoria, ''))) = 'bolos'
-             INNER JOIN campanhas_bolos_gratis cbg
-                ON cbg.id = (SELECT id FROM campanhas_bolos_gratis ORDER BY id DESC LIMIT 1)
-             WHERE vc.cliente_whatsapp = :cliente_whatsapp
-               AND vc.data_compra >= cbg.criado_em"
+               AND LOWER(TRIM(COALESCE(i.categoria, \'\'))) = \'bolos\'
+             WHERE (
+                    vc.cliente_id = :cliente_id
+                    OR (
+                        vc.cliente_id IS NULL
+                        AND :cliente_whatsapp IS NOT NULL
+                        AND vc.cliente_whatsapp = :cliente_whatsapp_historico
+                    )
+                )
+               AND vc.data_compra >= :data_inicio_campanha
+               AND vc.comanda_codigo <> :comanda_codigo'
         );
-        $stmtQuantidadeBolosPeriodo->execute([
+        $stmtQuantidadeCompradaAntes->execute([
+            'cliente_id' => $clienteId,
             'cliente_whatsapp' => $cliente['whatsapp'],
+            'cliente_whatsapp_historico' => $cliente['whatsapp'],
+            'data_inicio_campanha' => $campanhaBolosGratis['criado_em'] ?? date('Y-m-d H:i:s'),
+            'comanda_codigo' => $comandaCodigo,
         ]);
-        $quantidadeBolosPeriodo = (float) $stmtQuantidadeBolosPeriodo->fetchColumn();
 
-        if ($quantidadeBolosPeriodo > 0) {
-            $bolosGratisFinal = (int) floor($quantidadeBolosPeriodo / $quantidadeParaGanhar);
-            $fidelidadeQuantidadeFinal = $quantidadeBolosPeriodo - ($bolosGratisFinal * $quantidadeParaGanhar);
+        $quantidadeCompradaAntes = (float) $stmtQuantidadeCompradaAntes->fetchColumn();
+        $quantidadeCompradaDepois = $quantidadeCompradaAntes + $totalQuantidadeItensPromocao;
+        $ciclosCompletosAntes = (int) floor($quantidadeCompradaAntes / $quantidadeParaGanhar);
+        $ciclosCompletosDepois = (int) floor($quantidadeCompradaDepois / $quantidadeParaGanhar);
+
+        // Corrige sem aumentar um saldo legado que tenha ficado acima do devido.
+        $stmtBrindesEntregues = $pdo->prepare(
+            'SELECT COUNT(*)
+             FROM campanha_bolos_gratis_brindes_entregues
+             WHERE campanha_id = :campanha_id
+               AND cliente_id = :cliente_id'
+        );
+        $stmtBrindesEntregues->execute([
+            'campanha_id' => (int) ($campanhaBolosGratis['id'] ?? 0),
+            'cliente_id' => $clienteId,
+        ]);
+        $brindesEntregues = (int) $stmtBrindesEntregues->fetchColumn();
+        $brindesAntes = max(0, $ciclosCompletosAntes - $brindesEntregues);
+        $bolosGratisFinal = max(0, $ciclosCompletosDepois - $brindesEntregues);
+        $novosBolosGratis = max(0, $bolosGratisFinal - $brindesAntes);
+        $fidelidadeQuantidadeFinal = fmod($quantidadeCompradaDepois, (float) $quantidadeParaGanhar);
+
+        if ($fidelidadeQuantidadeFinal < 0) {
+            $fidelidadeQuantidadeFinal = 0.0;
         }
     }
 
-    $novosBolosGratis = max($bolosGratisFinal - $bolosGratisAnterior, 0);
-
-    if ($quantidadeParaGanhar > 0) {
+    if ($quantidadeParaGanhar > 0 && $totalQuantidadeItensPromocao > 0) {
         $faltamParaProximo = $quantidadeParaGanhar - (int) floor($fidelidadeQuantidadeFinal);
 
         if ($faltamParaProximo <= 0) {
@@ -357,9 +400,15 @@ try {
 
         if ($novosBolosGratis > 0) {
             $avisoFidelidade =
-                'Campanha ativa: cliente ganhou ' . $novosBolosGratis . ' bolo(s) gratis. ' .
+                "Campanha ativa:\n" .
+                'Cliente ganhou ' . $novosBolosGratis . " bolo(s) gratis.\n" .
                 'Ja tem ' . rtrim(rtrim(number_format($fidelidadeQuantidadeFinal, 2, ',', '.'), '0'), ',') .
-                ' acumulado(s) e faltam ' . $faltamParaProximo . ' para o proximo premio.';
+                ' bolo(s) acumulado(s) e faltam ' . $faltamParaProximo . ' bolo(s) para o proximo premio.';
+        } else {
+            $avisoFidelidade =
+                "Campanha ativa:\n" .
+                'Ja tem ' . rtrim(rtrim(number_format($fidelidadeQuantidadeFinal, 2, ',', '.'), '0'), ',') .
+                ' bolo(s) acumulado(s) e faltam ' . $faltamParaProximo . ' bolo(s) para o proximo premio.';
         }
     }
 
@@ -385,13 +434,22 @@ try {
         $pdo->rollBack();
     }
 
-    $_SESSION['venda_erro'] = 'Nao foi possivel finalizar a venda. Verifique os dados de vendas e clientes.';
+    $detalheErro = sprintf(
+        'Erro ao finalizar venda (cliente %d, comanda %s): %s',
+        $clienteId,
+        $comandaCodigo,
+        $e->getMessage()
+    );
+    error_log($detalheErro);
+    @error_log(date('c') . ' ' . $detalheErro . PHP_EOL, 3, sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'bolosdagal-erros-venda.log');
+    $_SESSION['venda_erro'] = 'Nao foi possivel finalizar a venda. Nenhum item foi gravado; revise os campos e tente novamente.';
     header('Location: vender-item.php');
     exit;
 }
 
 unset($_SESSION['carrinho_venda']);
 unset($_SESSION['venda_cliente_id']);
+unset($_SESSION['venda_formulario']);
 $_SESSION['ultima_venda_cliente'] = [
     'comanda_codigo' => $comandaCodigo,
     'cliente_nome' => $cliente['nome'],

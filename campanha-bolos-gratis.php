@@ -1,6 +1,7 @@
 <?php
 require __DIR__ . '/auth.php';
 require __DIR__ . '/db.php';
+require __DIR__ . '/fidelidade.php';
 
 $erro = $_SESSION['campanha_bolos_gratis_erro'] ?? '';
 $sucesso = $_SESSION['campanha_bolos_gratis_sucesso'] ?? '';
@@ -14,20 +15,29 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if ($acao === 'brinde_entregue' && $clienteId > 0) {
         try {
-            $stmt = $pdo->prepare(
-                'UPDATE clientes
-                 SET bolos_gratis_disponiveis = bolos_gratis_disponiveis - 1
-                 WHERE id = :id
-                   AND bolos_gratis_disponiveis > 0'
-            );
-            $stmt->execute(['id' => $clienteId]);
+            $pdo->beginTransaction();
+            $fidelidade = calcularFidelidadeCliente($pdo, $clienteId);
 
-            if ($stmt->rowCount() > 0) {
+            if ((int) $fidelidade['brindes_disponiveis'] > 0) {
+                $stmt = $pdo->prepare(
+                    'INSERT INTO campanha_bolos_gratis_brindes_entregues (campanha_id, cliente_id)
+                     VALUES (:campanha_id, :cliente_id)'
+                );
+                $stmt->execute([
+                    'campanha_id' => (int) $fidelidade['campanha_id'],
+                    'cliente_id' => $clienteId,
+                ]);
+                sincronizarFidelidadeCliente($pdo, $clienteId);
+                $pdo->commit();
                 $_SESSION['campanha_bolos_gratis_sucesso'] = 'Brinde entregue registrado com sucesso.';
             } else {
+                $pdo->rollBack();
                 $_SESSION['campanha_bolos_gratis_erro'] = 'Nao foi possivel registrar o brinde entregue para este cliente.';
             }
-        } catch (PDOException $e) {
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
             $_SESSION['campanha_bolos_gratis_erro'] = 'Erro ao registrar entrega de brinde.';
         }
 
@@ -37,7 +47,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 
 $stmtAtual = $pdo->query(
-    'SELECT quantidade_para_ganhar, criado_em
+    'SELECT id, quantidade_para_ganhar, criado_em
      FROM campanhas_bolos_gratis
      ORDER BY id DESC
      LIMIT 1'
@@ -53,7 +63,9 @@ $stmtHistorico = $pdo->query(
 $historico = $stmtHistorico->fetchAll();
 
 $clientesFidelidade = [];
+$ultimoCliqueQuantidadePorCliente = [];
 if ($campanhaAtual) {
+    $campanhaAtualId = (int) ($campanhaAtual['id'] ?? 0);
     $quantidadeParaGanhar = (int) ($campanhaAtual['quantidade_para_ganhar'] ?? 0);
     $dataInicioCampanha = (string) ($campanhaAtual['criado_em'] ?? '');
 
@@ -68,12 +80,20 @@ if ($campanhaAtual) {
                 COALESCE(SUM(v.quantidade), 0) AS quantidade_comprada_periodo
              FROM clientes c
              INNER JOIN vendas_clientes v
-                ON v.cliente_whatsapp = c.whatsapp
+                ON (
+                    v.cliente_id = c.id
+                    OR (
+                       v.cliente_id IS NULL
+                       AND c.whatsapp IS NOT NULL
+                       AND v.cliente_whatsapp = c.whatsapp
+                    )
+                )
                AND v.data_compra >= :data_inicio
              INNER JOIN itens i
                 ON i.id = v.item_id
                AND LOWER(TRIM(COALESCE(i.categoria, ''))) = 'bolos'
              WHERE c.fidelidade_quantidade_acumulada > 0
+                OR c.bolos_gratis_disponiveis > 0
              GROUP BY
                 c.id,
                 c.nome,
@@ -94,6 +114,29 @@ if ($campanhaAtual) {
             'data_inicio' => $dataInicioCampanha,
         ]);
         $clientesFidelidade = $stmtClientesFidelidade->fetchAll();
+
+        if ($campanhaAtualId > 0) {
+            $stmtMensagensEnviadas = $pdo->prepare(
+                'SELECT cliente_id, marco_quantidade
+                 FROM campanha_bolos_gratis_mensagens
+                 WHERE campanha_id = :campanha_id'
+            );
+            $stmtMensagensEnviadas->execute([
+                'campanha_id' => $campanhaAtualId,
+            ]);
+
+            foreach ($stmtMensagensEnviadas->fetchAll() as $mensagemEnviada) {
+                $clienteMensagemId = (int) ($mensagemEnviada['cliente_id'] ?? 0);
+                $marcoMensagem = (int) ($mensagemEnviada['marco_quantidade'] ?? 0);
+
+                if ($clienteMensagemId > 0 && $marcoMensagem > 0) {
+                    $ultimoCliqueQuantidadePorCliente[$clienteMensagemId] = max(
+                        (int) ($ultimoCliqueQuantidadePorCliente[$clienteMensagemId] ?? 0),
+                        $marcoMensagem
+                    );
+                }
+            }
+        }
     }
 }
 
@@ -278,6 +321,21 @@ function normalizarWhatsappLink(string $whatsapp): string
         .whatsapp-link:hover {
             text-decoration: underline;
         }
+
+        .nome-pendente {
+            color: #2b6f44;
+            font-weight: bold;
+        }
+
+        .nome-link {
+            color: inherit;
+            font-weight: inherit;
+            text-decoration: none;
+        }
+
+        .nome-link:hover {
+            text-decoration: underline;
+        }
     </style>
 </head>
 <body>
@@ -379,29 +437,39 @@ function normalizarWhatsappLink(string $whatsapp): string
                                 if ($faltam <= 0) {
                                     $faltam = $regra;
                                 }
+
                                 $compradosNoPeriodo = (int) floor((float) $cliente['quantidade_comprada_periodo']);
                                 $brindesDisponiveis = (int) ($cliente['bolos_gratis_disponiveis'] ?? 0);
                                 $whatsappNumero = normalizarWhatsappLink((string) $cliente['whatsapp']);
-                                if ($brindesDisponiveis > 0) {
-                                    $mensagem = 'Parabens, voce comprou 10 bolos com a gente e ganhou um bolo da promocao. E ja tem ' . $acumuladoExibicao . ' bolos contando para ganhar o proximo.';
-                                } elseif ($compradosNoPeriodo === 1) {
-                                    $mensagem = "Ola\n\nSeu cartao fidelidade da Bolos da Gal ja comecou.\n\nSua 1a marcacao ja esta garantida e voce ja comecou a acumular para ganhar seu bolo caseiro gratis.\n\nObrigada pela confianca.";
-                                } elseif ($compradosNoPeriodo === 5) {
-                                    $mensagem = "Ola\n\nSeu cartao fidelidade ja chegou a metade.\n\nVoce ja acumulou 5 marcacoes e esta cada vez mais perto de ganhar seu bolo caseiro gratis.\n\nObrigada por fazer parte da Bolos da Gal.";
-                                } elseif ($compradosNoPeriodo === 8) {
-                                    $mensagem = "Ola\n\nSeu cartao fidelidade ja esta com 8 marcacoes.\n\nSeu bolo caseiro gratis ja esta quase garantido.\n\nMuito obrigada por continuar escolhendo a Bolos da Gal.";
-                                } else {
-                                    $mensagem = "Ola 😊\n\nSeu cartao fidelidade ja esta com {$compradosNoPeriodo} marcacoes 🍰❤️\n\nSeu bolo caseiro gratis esta ficando cada vez mais perto 😊\n\nMuito obrigada por continuar escolhendo a Bolos da Gal ❤️";
-                                }
-                                $whatsappLink = $whatsappNumero !== ''
+                                $marcoMensagem = $compradosNoPeriodo;
+                                $ultimoCliqueQuantidade = (int) ($ultimoCliqueQuantidadePorCliente[(int) $cliente['id']] ?? 0);
+                                $destacarNome = $compradosNoPeriodo > $ultimoCliqueQuantidade;
+
+                                $mensagem = 'Faltam apenas ' . $faltam . ' bolos para voce ganhar o seu bolo gratis';
+
+                                $whatsappDestino = $whatsappNumero !== ''
                                     ? 'https://wa.me/' . $whatsappNumero . '?text=' . rawurlencode($mensagem)
+                                    : '';
+                                $whatsappLink = $whatsappDestino !== ''
+                                    ? 'registrar-clique-campanha-bolos-gratis.php?campanha_id=' . urlencode((string) ($campanhaAtual['id'] ?? 0)) .
+                                        '&cliente_id=' . urlencode((string) $cliente['id']) .
+                                        '&marco_quantidade=' . urlencode((string) $marcoMensagem) .
+                                        '&destino=' . urlencode($whatsappDestino)
                                     : '';
                                 ?>
                                 <tr>
-                                    <td><?= htmlspecialchars((string) $cliente['nome'], ENT_QUOTES, 'UTF-8') ?></td>
+                                    <td class="<?= $destacarNome ? 'nome-pendente' : '' ?>" data-role="cliente-nome">
+                                        <?php if ($whatsappLink !== ''): ?>
+                                            <a class="nome-link" href="<?= htmlspecialchars($whatsappLink, ENT_QUOTES, 'UTF-8') ?>" target="_blank" rel="noopener noreferrer" onclick="marcarMensagemEnviada(this)">
+                                                <?= htmlspecialchars((string) $cliente['nome'], ENT_QUOTES, 'UTF-8') ?>
+                                            </a>
+                                        <?php else: ?>
+                                            <?= htmlspecialchars((string) $cliente['nome'], ENT_QUOTES, 'UTF-8') ?>
+                                        <?php endif; ?>
+                                    </td>
                                     <td>
                                         <?php if ($whatsappLink !== ''): ?>
-                                            <a class="whatsapp-link" href="<?= htmlspecialchars($whatsappLink, ENT_QUOTES, 'UTF-8') ?>" target="_blank" rel="noopener noreferrer">
+                                            <a class="whatsapp-link" href="<?= htmlspecialchars($whatsappLink, ENT_QUOTES, 'UTF-8') ?>" target="_blank" rel="noopener noreferrer" onclick="marcarMensagemEnviada(this)">
                                                 <?= htmlspecialchars((string) $cliente['whatsapp'], ENT_QUOTES, 'UTF-8') ?>
                                             </a>
                                         <?php else: ?>
@@ -440,5 +508,21 @@ function normalizarWhatsappLink(string $whatsapp): string
         </section>
     </main>
 </body>
+<script>
+    function marcarMensagemEnviada(link) {
+        const linha = link.closest('tr');
+        if (!linha) {
+            return true;
+        }
+
+        const celulaNome = linha.querySelector('[data-role="cliente-nome"]');
+        if (!celulaNome) {
+            return true;
+        }
+
+        celulaNome.classList.remove('nome-pendente');
+        return true;
+    }
+</script>
 <?php renderIdleLogoutScript(); ?>
 </html>

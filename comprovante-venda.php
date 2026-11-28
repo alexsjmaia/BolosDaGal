@@ -2,7 +2,13 @@
 require __DIR__ . '/auth.php';
 require __DIR__ . '/db.php';
 
+header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+header('Cache-Control: post-check=0, pre-check=0', false);
+header('Pragma: no-cache');
+header('Expires: 0');
+
 $comandaCodigo = trim($_GET['comanda'] ?? '');
+$isReimpressao = (string) ($_GET['reimpressao'] ?? '') === '1';
 
 if ($comandaCodigo === '') {
     header('Location: vender-item.php');
@@ -46,32 +52,97 @@ if (
     $resumoCliente = null;
 }
 
+if (!is_array($resumoCliente)) {
+    $stmtResumoCliente = $pdo->prepare(
+        'SELECT cliente_nome, cliente_whatsapp
+         FROM vendas_clientes
+         WHERE comanda_codigo = :comanda_codigo
+         ORDER BY id ASC
+         LIMIT 1'
+    );
+    $stmtResumoCliente->execute(['comanda_codigo' => $comandaCodigo]);
+    $clienteHistorico = $stmtResumoCliente->fetch();
+
+    if ($clienteHistorico) {
+        $resumoCliente = [
+            'cliente_nome' => (string) ($clienteHistorico['cliente_nome'] ?? ''),
+            'cliente_whatsapp' => (string) ($clienteHistorico['cliente_whatsapp'] ?? ''),
+        ];
+    }
+}
+
 foreach ($vendas as $venda) {
     $totalProdutos += (float) $venda['valor_total'];
 }
 
-function cupom_center(string $text, int $width = 38): string
+function cupom_chars(string $text): array
 {
-    $text = trim($text);
-    $len = strlen($text);
-
-    if ($len >= $width) {
-        return substr($text, 0, $width);
-    }
-
-    $left = intdiv($width - $len, 2);
-    return str_repeat(' ', $left) . $text;
+    return preg_split('//u', $text, -1, PREG_SPLIT_NO_EMPTY) ?: [];
 }
 
+function cupom_cut(string $text, int $width): string
+{
+    return implode('', array_slice(cupom_chars(str_replace(["\r", "\n", "\t"], ' ', $text)), 0, max(0, $width)));
+}
+
+function cupom_pad(string $text, int $width, bool $left = false): string
+{
+    $text = cupom_cut($text, $width);
+    $padding = str_repeat(' ', max(0, $width - count(cupom_chars($text))));
+    return $left ? $padding . $text : $text . $padding;
+}
+
+function cupom_wrap_lines(string $text, int $width): array
+{
+    $lines = [];
+    foreach (preg_split('/\R/u', $text) as $paragraph) {
+        $words = preg_split('/\s+/u', trim($paragraph), -1, PREG_SPLIT_NO_EMPTY);
+        $line = '';
+        foreach ($words as $word) {
+            $chars = cupom_chars($word);
+            while (count($chars) > $width) {
+                if ($line !== '') {
+                    $lines[] = $line;
+                    $line = '';
+                }
+                $lines[] = implode('', array_splice($chars, 0, $width));
+            }
+            $word = implode('', $chars);
+            if ($line !== '' && count(cupom_chars($line)) + 1 + count($chars) > $width) {
+                $lines[] = $line;
+                $line = '';
+            }
+            $line .= ($line === '' ? '' : ' ') . $word;
+        }
+        $lines[] = $line;
+    }
+    return $lines;
+}
+
+function cupom_wrap(string $text, int $width): string
+{
+    return implode("\n", cupom_wrap_lines($text, $width));
+}
 function cupom_line(string $left, string $right = '', int $width = 38): string
 {
-    $space = $width - strlen($left) - strlen($right);
+    $right = cupom_cut($right, $width);
+    $left = cupom_cut($left, $width - count(cupom_chars($right)) - 1);
+    $space = $width - count(cupom_chars($left)) - count(cupom_chars($right));
+    return $left . str_repeat(' ', $space) . $right;
+}
 
-    if ($space < 1) {
-        return substr($left . ' ' . $right, 0, $width);
+function cupom_center(string $text, int $width = 38): string
+{
+    $text = cupom_cut($text, $width);
+    $length = count(cupom_chars($text));
+
+    if ($length >= $width) {
+        return $text;
     }
 
-    return $left . str_repeat(' ', $space) . $right;
+    $left = (int) floor(($width - $length) / 2);
+
+    return str_repeat(' ', $left) . $text;
 }
 
 function cupom_date(string $datetime): string
@@ -102,15 +173,21 @@ function cupom_qty(float $value): string
 
 function cupom_item_line(array $venda): array
 {
-    $descricao = substr($venda['descricao_produto'], 0, 16);
-    $qtd = str_pad(cupom_qty((float) $venda['quantidade']), 3, ' ', STR_PAD_LEFT);
-    $preco = str_pad(cupom_money((float) $venda['preco_unitario']), 5, ' ', STR_PAD_LEFT);
-    $sub = str_pad(cupom_money((float) $venda['valor_total']), 5, ' ', STR_PAD_LEFT);
-    $ref = str_pad(substr($venda['codigo_produto'], 0, 4), 4, ' ', STR_PAD_RIGHT);
-
-    return [
-        $ref . ' ' . str_pad($descricao, 16, ' ', STR_PAD_RIGHT) . ' ' . $qtd . ' ' . $preco . ' ' . $sub,
+    $descricaoLinhas = cupom_wrap_lines((string) $venda['descricao_produto'], 11);
+    $descricao = cupom_pad($descricaoLinhas[0] ?? '', 11);
+    $qtd = cupom_pad(cupom_qty((float) $venda['quantidade']), 4, true);
+    $preco = cupom_pad(cupom_money((float) $venda['preco_unitario']), 8, true);
+    $sub = cupom_pad(cupom_money((float) $venda['valor_total']), 8, true);
+    $ref = cupom_pad((string) $venda['codigo_produto'], 4);
+    $linhas = [
+        $ref . ' ' . $descricao . $qtd . ' ' . $preco . ' ' . $sub,
     ];
+
+    foreach (array_slice($descricaoLinhas, 1) as $descricaoContinua) {
+        $linhas[] = str_repeat(' ', 5) . cupom_pad($descricaoContinua, 11);
+    }
+
+    return $linhas;
 }
 
 $linhasItens = [];
@@ -123,18 +200,16 @@ $formaPagamentoLabel = $pagamentoRegistrado === 'Dinheiro'
     ? 'Pagamento em Dinheiro'
     : 'Pagamento ' . $pagamentoRegistrado;
 $pagamentoTemDinheiro = strpos($pagamentoRegistrado, 'Dinheiro') !== false;
-$avisoFidelidade = '';
+$observacaoComanda = trim((string) ($primeiraVenda['observacao'] ?? ''));
 
 $larguraCupom = 38;
 $blocoCliente = '';
 
 if (is_array($resumoCliente)) {
-    $avisoFidelidade = trim((string) ($resumoCliente['aviso_fidelidade'] ?? ''));
-
     $blocoCliente =
-        cupom_line('Cliente', substr((string) $resumoCliente['cliente_nome'], 0, 22), $larguraCupom) . "\n" .
-        cupom_line('WhatsApp', substr((string) $resumoCliente['cliente_whatsapp'], 0, 22), $larguraCupom) . "\n" .
-        str_repeat('-', $larguraCupom) . "\n";
+        cupom_line('Cliente', cupom_cut((string) $resumoCliente['cliente_nome'], 22), $larguraCupom) . "\n" .
+        cupom_line('WhatsApp', cupom_cut((string) $resumoCliente['cliente_whatsapp'], 22), $larguraCupom) . "\n" .
+       str_repeat('-', $larguraCupom) . "\n";
 }
 ?>
 <!DOCTYPE html>
@@ -142,7 +217,7 @@ if (is_array($resumoCliente)) {
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Comprovante - <?= htmlspecialchars($comandaCodigo, ENT_QUOTES, 'UTF-8') ?></title>
+    <title>Comprovante - <?= htmlspecialchars($comandaCodigo, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></title>
     <style>
         body {
             margin: 0;
@@ -171,33 +246,36 @@ if (is_array($resumoCliente)) {
             cursor: pointer;
         }
 
-        .alert-info {
-            width: 80mm;
-            max-width: 100%;
-            margin: 0 auto 12px;
-            padding: 10px 10px;
-            border-radius: 8px;
-            background: #fff7d9;
-            border: 1px solid #e6d493;
-            color: #5a4d1f;
-            font-size: 12px;
-            line-height: 1.35;
-        }
-
         .receipt {
-            width: 80mm;
+            box-sizing: border-box;
+            width: 75mm;
             max-width: 100%;
             margin: 0 auto;
             padding: 12px 10px;
             background: #fff;
             color: #000;
             box-shadow: 0 10px 30px rgba(0, 0, 0, 0.12);
-            white-space: pre-wrap;
             font-size: 13px;
             line-height: 1.35;
         }
 
+        .receipt-header,
+        .receipt-body {
+            margin: 0;
+            white-space: pre;
+            overflow-wrap: normal;
+            word-break: normal;
+            font-family: inherit;
+            font-size: inherit;
+            line-height: inherit;
+        }
+
         @media print {
+            @page {
+                size: 75mm auto;
+                margin: 0;
+            }
+
             body {
                 background: #fff;
                 padding: 0;
@@ -208,7 +286,8 @@ if (is_array($resumoCliente)) {
             }
 
             .receipt {
-                width: auto;
+                width: 75mm;
+                max-width: 75mm;
                 margin: 0;
                 box-shadow: none;
                 padding: 0;
@@ -222,22 +301,25 @@ if (is_array($resumoCliente)) {
         <a class="button" href="vender-item.php">Nova venda</a>
     </div>
 
-    <?php if ($avisoFidelidade !== ''): ?>
-        <div class="alert-info"><?= htmlspecialchars($avisoFidelidade, ENT_QUOTES, 'UTF-8') ?></div>
-    <?php endif; ?>
-
-    <pre class="receipt"><?=
+    <div class="receipt">
+        <pre class="receipt-body"><?=
 htmlspecialchars(
-str_repeat('=', $larguraCupom) . "\n" .
+"\n" . str_repeat('*', $larguraCupom) . "\n" .
 cupom_center('BOLOS DA GAL', $larguraCupom) . "\n" .
-str_repeat('=', $larguraCupom) . "\n" .
+(
+    $isReimpressao
+        ? cupom_center('REIMPRESSAO', $larguraCupom) . "\n"
+        : ''
+) .
+str_repeat('*', $larguraCupom) . "\n" .
 'Cnpj 61.189.063/0001-22' . "\n" .
 'Cep 03026-001' . "\n" .
 'Rua Silva Teles, 671' . "\n" .
 str_repeat('-', $larguraCupom) . "\n" .
-cupom_date($primeiraVenda['data_hora_venda']) . "\n\n" .
+cupom_date($primeiraVenda['data_hora_venda']) . "\n" .
+cupom_line('Comanda', $comandaCodigo, $larguraCupom) . "\n\n" .
 $blocoCliente .
-'Ref  Descricao         Qtd   Pre   Sub' . "\n" .
+'Ref  Descricao  Qtd  Pre      Sub' . "\n" .
 implode("\n", $linhasItens) . "\n\n" .
 cupom_line('Total dos produtos', 'R$ ' . cupom_money($totalProdutos), $larguraCupom) . "\n" .
 cupom_line($formaPagamentoLabel, 'R$ ' . cupom_money((float) ($pagamentoTemDinheiro ? $primeiraVenda['valor_recebido'] : $totalProdutos)), $larguraCupom) . "\n" .
@@ -246,14 +328,22 @@ cupom_line($formaPagamentoLabel, 'R$ ' . cupom_money((float) ($pagamentoTemDinhe
         ? cupom_line('Troco', 'R$ ' . cupom_money((float) $primeiraVenda['valor_troco']), $larguraCupom) . "\n"
         : ''
 ) .
+(
+    $observacaoComanda !== ''
+        ? str_repeat('-', $larguraCupom) . "\n" .
+            'Observacao da comanda' . "\n" .
+            cupom_wrap($observacaoComanda, $larguraCupom) . "\n"
+        : ''
+) .
 str_repeat('-', $larguraCupom) . "\n" .
 'Chave PIX 11973229865' . "\n" .
 'GLAUCIENE FELIX DE SOUSA' . "\n" .
 'NUBANK' . "\n" .
 str_repeat('-', $larguraCupom) . "\n",
-ENT_QUOTES,
+ENT_QUOTES | ENT_SUBSTITUTE,
 'UTF-8'
 ) ?></pre>
+    </div>
 
     <script>
         const originalTitle = document.title;

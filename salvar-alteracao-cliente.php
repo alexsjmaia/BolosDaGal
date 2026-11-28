@@ -13,7 +13,7 @@ require __DIR__ . '/db.php';
 
 $acao = trim((string) ($_POST['acao'] ?? 'atualizar'));
 $id = (int) ($_POST['id'] ?? 0);
-$nome = trim((string) ($_POST['nome'] ?? ''));
+$nome = function_exists('mb_strtoupper') ? mb_strtoupper(trim((string) ($_POST['nome'] ?? '')), 'UTF-8') : strtoupper(trim((string) ($_POST['nome'] ?? '')));
 $whatsappEntrada = trim((string) ($_POST['whatsapp'] ?? ''));
 $whatsappNumerico = preg_replace('/\D+/', '', $whatsappEntrada) ?? '';
 
